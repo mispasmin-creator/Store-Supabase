@@ -451,101 +451,71 @@ const routes: RouteAttributes[] = [
         element: <PaymentStatus />,
         notifications: (sheetsData: any[]) => {
             try {
-                // ✅ IMPORTANT: Expect [poMasterSheet, paymentsSheet, user, storeInSheet] from Sidebar
-                const [poMasterSheet = [], paymentsSheet = [], user = null, storeInSheet = []] = sheetsData;
+                const [poMasterSheet, paymentsSheet, user, storeInSheet] = sheetsData;
+                const poRows: any[] = Array.isArray(poMasterSheet) ? poMasterSheet : [];
+                const payments: any[] = Array.isArray(paymentsSheet) ? paymentsSheet : [];
+                const storeRows: any[] = Array.isArray(storeInSheet) ? storeInSheet : [];
+                const matchesFirm = (firm: string) =>
+                    !user || user.firmNameMatch?.toLowerCase() === 'all' || firm === user.firmNameMatch;
+                const round = (value: number) => Math.round(value * 100) / 100;
+                const normalize = (value: number) => Math.abs(value) < 1 ? 0 : round(value);
 
-                if (!Array.isArray(poMasterSheet)) return 0;
+                // Match the Pending tab's source order and keep the first balance for each bill.
+                const balances = new Map<string, number>();
+                const addBill = (party: string, bill: string, fallback: string, outstanding: number) => {
+                    const key = `${party || 'NoVendor'}-${bill || fallback}`;
+                    if (!balances.has(key)) balances.set(key, outstanding);
+                };
 
-                // 1. Identify received PO numbers from storeInSheet
-                const receivedPos = new Set(
-                    (storeInSheet || [])
-                        .filter((s: any) => s.actual6 && s.actual6.toString().trim() !== '')
-                        .map((s: any) => s.poNumber || s.po_number)
-                        .filter(Boolean)
-                );
+                for (const record of poRows) {
+                    if (!matchesFirm(record.firmNameMatch)) continue;
+                    const status = String(record.status || record.indent_status || '').trim().toLowerCase();
+                    if (status === 'rejected' || status === 'cancelled') continue;
 
-                // 2. Calculate payment totals per PO from payments table
-                const paymentsByPo: { [key: string]: number } = {};
-                (paymentsSheet || []).forEach((p: any) => {
-                    const key = p.poNumber || p.po_number || '';
-                    if (key) {
-                        paymentsByPo[key] = (paymentsByPo[key] || 0) + Number(p.payAmount || p.pay_amount || 0);
-                    }
-                });
+                    const po = record.poNumber || record.po_number;
+                    const paymentPo = po || record.po_no;
+                    const paid = payments
+                        .filter(p => (p.poNumber || p.po_number || p.po_no) === paymentPo)
+                        .filter(p => {
+                            const status = String(p.status1 || p.status || '').toLowerCase();
+                            return status !== 'rejected' && status !== 'cancelled';
+                        })
+                        .reduce((sum, p) => sum + Number(p.payAmount || p.pay_amount || 0), 0);
+                    const linked = storeRows.find(row => (row.poNumber || row.po_number || '') === (paymentPo || ''));
+                    addBill(record.partyName || record.party_name, linked?.billNo || linked?.bill_no,
+                        `NoBill-${po || ''}`, normalize(round(Number(record.totalPoAmount || 0)) - round(paid)));
+                }
 
-                // 3. Collect unique bills by Party + Bill No
-                const uniqueBills = new Set<string>();
+                for (const payment of payments) {
+                    if (!matchesFirm(payment?.firmNameMatch || payment?.firm_name)) continue;
+                    if (String(payment?.status || '').toLowerCase() !== 'pending' || String(payment.planned || '').trim()) continue;
 
-                // Process PO-based items
-                poMasterSheet.forEach((record: any) => {
-                    const firmMatch = !user || user.firmNameMatch?.toLowerCase() === "all" ||
-                        record.firmNameMatch === user.firmNameMatch;
-                    if (!firmMatch) return;
-
-                    const poNum = record.poNumber || '';
-                    const isReceived = receivedPos.has(poNum);
-                    const paymentTerms = (record.paymentTerms || record.payment_terms || '').toString().trim().toLowerCase();
-                    const isPI = paymentTerms.includes("partly pi") || paymentTerms.includes("partly advance");
-
-                    // Link with StoreIn for HOD and Bill checks
-                    const linkedStoreIn = (storeInSheet || []).find((s: any) =>
-                        (s.poNumber || s.po_number || '') === (record.poNumber || record.po_number || '')
+                    const linked = storeRows.find(row =>
+                        (row.indentNo || row.indentNumber) === (payment.internalCode || payment.internal_code)
                     );
+                    if (linked?.typeOfBill && linked.typeOfBill.toLowerCase() !== 'independent') continue;
+                    if (linked && (linked.hodStatus || linked.hod_status) !== 'Approved') continue;
 
-                    if (linkedStoreIn) {
-                        if (linkedStoreIn.typeOfBill && linkedStoreIn.typeOfBill.toLowerCase() !== 'independent') return;
-                        if ((linkedStoreIn.hodStatus || linkedStoreIn.hod_status) !== 'Approved') return;
-                    }
+                    const po = payment.poNumber || payment.po_number;
+                    const outstanding = normalize(Number(
+                        payment.outstandingAmount || payment.outstanding_amount || payment.payAmount || payment.pay_amount || 0
+                    ));
+                    addBill(payment.partyName || payment.party_name,
+                        payment.billNo || payment.bill_no || linked?.billNo || linked?.bill_no,
+                        po ? `NoBill-${po}` : 'NoBill', outstanding);
+                }
 
-                    if (!isReceived && !isPI) return;
+                for (const record of storeRows) {
+                    if (!matchesFirm(record.firmNameMatch)) continue;
+                    const amount = Number(record.billAmount || 0);
+                    const hasBill = amount > 0 || (record.billNo || '').trim() !== '';
+                    if (!hasBill || !(record.billStatus || '').trim()) continue;
 
-                    const totalPo = Number(record.totalPoAmount || 0);
-                    const totalPaid = paymentsByPo[poNum] || 0;
-                    const outstanding = totalPo - totalPaid;
-                    const status = (record.status || '').toString().trim().toLowerCase();
-                    const isPending = status === 'pending' || status === '';
+                    addBill(record.vendorName, record.billNo,
+                        record.poNumber ? `NoBill-${record.poNumber}` : 'NoBill', amount);
+                }
 
-                    if (outstanding > 0 && isPending) {
-                        // ✅ Count ONLY if it matches the 'Advance Terms' logical filter
-                        const pt = (record.paymentTerms || record.payment_terms || '').toLowerCase();
-                        if (pt.includes('advance') || pt.includes('pi')) {
-                            const billNo = linkedStoreIn?.billNo || linkedStoreIn?.bill_no || 'NoBill';
-                            const uniqueKey = `${record.partyName || record.party_name || 'NoVendor'}-${billNo}`;
-                            uniqueBills.add(uniqueKey);
-                        }
-                    }
-                });
-
-                // Process Payment-based items
-                (paymentsSheet || []).forEach((payment: any) => {
-                    const firmMatch = !user || user.firmNameMatch?.toLowerCase() === "all" ||
-                        (payment.firmNameMatch || payment.firm_name) === user.firmNameMatch;
-                    if (!firmMatch) return;
-
-                    const status = String(payment.status || '').toLowerCase();
-                    const isPending = status === 'pending';
-                    const notScheduled = !payment.planned || String(payment.planned || '').trim() === '';
-
-                    if (isPending && notScheduled) {
-                        // ✅ Count ONLY if it matches 'Advance Terms'
-                        const pt = (payment.paymentTerms || payment.payment_terms || '').toLowerCase();
-                        if (pt.includes('advance') || pt.includes('pi')) {
-                            const linkedStoreIn = (storeInSheet || []).find((s: any) =>
-                                (s.indentNo || s.indentNumber) === (payment.internalCode || payment.internal_code)
-                            );
-                            if (linkedStoreIn) {
-                                if (linkedStoreIn.typeOfBill && linkedStoreIn.typeOfBill.toLowerCase() !== 'independent') return;
-                                if ((linkedStoreIn.hodStatus || linkedStoreIn.hod_status) !== 'Approved') return;
-                            }
-
-                            const billNo = payment.billNo || payment.bill_no || linkedStoreIn?.billNo || linkedStoreIn?.bill_no || 'NoBill';
-                            const uniqueKey = `${payment.partyName || payment.party_name || 'NoVendor'}-${billNo}`;
-                            uniqueBills.add(uniqueKey);
-                        }
-                    }
-                });
-
-                return uniqueBills.size;
+                return Array.from(balances.values()).filter(outstanding => outstanding > 0).length;
             } catch (error) {
                 console.error('Error calculating Payment-Status notifications:', error);
                 return 0;
