@@ -27,6 +27,9 @@ import { formatDate, formatDateTime } from '@/lib/utils';
 import { Input } from '../ui/input';
 import { supabase, supabaseEnabled } from '@/lib/supabase';
 
+// Fix Counting Badge problem
+import { useSheets } from '@/context/SheetsContext';
+
 interface RateApprovalData {
     id: number;
     indentNo: string;
@@ -79,6 +82,9 @@ type HistoryUpdateValues = z.infer<typeof historyUpdateSchema>;
 
 export default () => {
     const { user } = useAuth();
+
+    // Fix Counting Badge problem
+    const { updateIndentSheet } = useSheets();
 
     const [selectedIndent, setSelectedIndent] = useState<RateApprovalData | null>(null);
     const [selectedHistory, setSelectedHistory] = useState<HistoryData | null>(null);
@@ -510,6 +516,10 @@ export default () => {
             form.reset();
 
             fetchPendingApprovals();
+
+            // Fix Counting Badge problem
+            updateIndentSheet();
+
             fetchCompletedApprovals();
         } catch (error) {
             console.error('Error approving vendor:', error);

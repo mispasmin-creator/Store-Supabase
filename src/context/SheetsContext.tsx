@@ -244,6 +244,10 @@ export const SheetsProvider = ({ children }: { children: React.ReactNode }) => {
             .then((res) => {
                 const mapped = res.map(r => ({
                     indentNumber: r.indent_number,
+
+                    // Fix Counting Badge problem
+                    approvalFields: r.approvalFields,
+
                     indenterName: r.indenter_name,
                     department: r.department,
                     productName: r.product_name,

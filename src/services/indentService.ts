@@ -25,6 +25,15 @@ export interface IndentRecord {
     planned1: string;
     actual1: string;
     firm_name_match: string;
+    // Fix Counting Badge problem
+    approvalFields: {
+        firmName: string | null;
+        planned3: string | null;
+        actual3: string | null;
+        planned4: string | null;
+        approvedVendorName: string | null;
+    };
+
     approved_quantity: number;
     timestamp: string;
     price: number;
@@ -96,6 +105,15 @@ export async function fetchIndentRecords(): Promise<IndentRecord[]> {
 
         return (data || []).map((r: any) => ({
             id: r.id, // Added
+            // Fix Counting Badge problem
+            approvalFields: {
+                firmName: r.firm_name,
+                planned3: r.planned3,
+                actual3: r.actual3,
+                planned4: r.planned4,
+                approvedVendorName: r.approved_vendor_name,
+            },
+
             indent_number: r.indent_number || '',
             indenter_name: r.indenter_name || '',
             department: r.department || '',

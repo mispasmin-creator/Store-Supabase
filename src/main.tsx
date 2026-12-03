@@ -193,14 +193,27 @@ const routes: RouteAttributes[] = [
         element: <DepartmentApproval />,
         notifications: (sheetsData: any[], user: any) => {
             const sheets = Array.isArray(sheetsData[0]) ? sheetsData[0] : sheetsData;
-            return sheets.filter(
-                (sheet: any) =>
-                    (!user || (user.firmNameMatch || '').toLowerCase() === "all" || (sheet.firmNameMatch || sheet.firm_name_match) === user.firmNameMatch) &&
-                    (sheet.vendorType || sheet.vendor_type) !== 'Direct' &&
-                    sheet.planned3 && sheet.planned3 !== '' &&
-                    (!sheet.actual3 || sheet.actual3 === '') &&
-                    !(sheet.vendor1_rank || sheet.vendor2_rank || sheet.vendor3_rank)
-            ).length;
+            // return sheets.filter(
+            //     (sheet: any) =>
+            //         (!user || (user.firmNameMatch || '').toLowerCase() === "all" || (sheet.firmNameMatch || sheet.firm_name_match) === user.firmNameMatch) &&
+            //         (sheet.vendorType || sheet.vendor_type) !== 'Direct' &&
+            //         sheet.planned3 && sheet.planned3 !== '' &&
+            //         (!sheet.actual3 || sheet.actual3 === '') &&
+            //         !(sheet.vendor1_rank || sheet.vendor2_rank || sheet.vendor3_rank)
+            // ).length;
+
+            // Fix Counting Badge problem
+            return sheets.filter((sheet: any) => {
+                const fields = sheet.approvalFields;
+                return fields &&
+                    (!user || (user.firmNameMatch || '').toLowerCase() === 'all' ||
+                        fields.firmName === user.firmNameMatch) &&
+                    ['Three Party', 'Regular'].includes(sheet.vendorType) &&
+                    fields.planned3 != null &&
+                    fields.actual3 === null &&
+                    !(sheet.vendor1_rank || sheet.vendor2_rank || sheet.vendor3_rank);
+            }).length;
+
         },
     },
     {
@@ -211,14 +224,26 @@ const routes: RouteAttributes[] = [
         element: <RateApproval />,
         notifications: (sheetsData: any[], user: any) => {
             const sheets = Array.isArray(sheetsData[0]) ? sheetsData[0] : sheetsData;
-            return sheets.filter(
-                (sheet: any) =>
-                    (!user || (user.firmNameMatch || '').toLowerCase() === "all" || (sheet.firmNameMatch || sheet.firm_name_match) === user.firmNameMatch) &&
-                    (sheet.vendorType || sheet.vendor_type) !== 'Direct' &&
-                    sheet.planned4 && sheet.planned4 !== '' &&
-                    (!sheet.approvedVendorName && !sheet.approved_vendor_name) &&
-                    (sheet.vendor1_rank || sheet.vendor2_rank || sheet.vendor3_rank)
-            ).length;
+            // return sheets.filter(
+            //     (sheet: any) =>
+            //         (!user || (user.firmNameMatch || '').toLowerCase() === "all" || (sheet.firmNameMatch || sheet.firm_name_match) === user.firmNameMatch) &&
+            //         (sheet.vendorType || sheet.vendor_type) !== 'Direct' &&
+            //         sheet.planned4 && sheet.planned4 !== '' &&
+            //         (!sheet.approvedVendorName && !sheet.approved_vendor_name) &&
+            //         (sheet.vendor1_rank || sheet.vendor2_rank || sheet.vendor3_rank)
+            // ).length;
+
+            // Fix Counting Badge problem
+            return sheets.filter((sheet: any) => {
+                const fields = sheet.approvalFields;
+                return fields &&
+                    (!user || (user.firmNameMatch || '').toLowerCase() === 'all' ||
+                        fields.firmName === user.firmNameMatch) &&
+                    ['Three Party', 'Regular'].includes(sheet.vendorType) &&
+                    fields.planned4 != null &&
+                    fields.approvedVendorName === null &&
+                    (sheet.vendor1_rank || sheet.vendor2_rank || sheet.vendor3_rank);
+            }).length;
         },
     },
     // {

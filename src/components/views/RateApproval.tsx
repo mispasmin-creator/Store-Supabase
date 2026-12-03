@@ -27,6 +27,9 @@ import { formatDate, formatDateTime } from '@/lib/utils';
 import { Input } from '../ui/input';
 import { supabase, supabaseEnabled } from '@/lib/supabase';
 
+// Fix Counting Badge problem
+import { useSheets } from '@/context/SheetsContext';
+
 interface RateApprovalData {
     id: number;
     indentNo: string;
@@ -60,6 +63,9 @@ interface HistoryData {
 
 export default () => {
     const { user } = useAuth();
+
+    // Fix Counting Badge problem
+    const { updateIndentSheet } = useSheets();
 
     const [selectedIndent, setSelectedIndent] = useState<RateApprovalData | null>(null);
     const [selectedHistory, setSelectedHistory] = useState<HistoryData | null>(null);
@@ -390,7 +396,12 @@ export default () => {
 
             // Refresh both tables
             fetchPendingApprovals();
+
+            // Fix Counting Badge problem
+            updateIndentSheet();
+
             fetchCompletedApprovals();
+
         } catch (error) {
             console.error('Error approving vendor:', error);
             toast.error('Failed to update vendor');
