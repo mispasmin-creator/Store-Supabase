@@ -1,13 +1,11 @@
 import { CheckCircle } from 'lucide-react';
 import Heading from '../element/Heading';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { formatDate, formatDateTime } from '@/lib/utils';
 import DataTable from '../element/DataTable';
-import { useAuth } from '@/context/AuthContext';
+import { useSheets } from '@/context/SheetsContext';
 import { Pill } from '../ui/pill';
-import { supabase, supabaseEnabled } from '@/lib/supabase';
-import { toast } from 'sonner';
 
 interface ApprovedPOData {
     date: string;
@@ -29,126 +27,63 @@ interface ApprovedPOData {
 }
 
 export default function ApprovedPOs() {
-    const { user } = useAuth();
+    const { pendingPoRows, pendingPoLoading } = useSheets();
+    const approvedTableData = useMemo(() => {
+        return pendingPoRows
+            .map<ApprovedPOData>((sheet) => {
+                let formattedDate = '';
+                let formattedPlannedDate = '';
 
-    const [approvedTableData, setApprovedTableData] = useState<ApprovedPOData[]>([]);
-    const [dataLoading, setDataLoading] = useState(false);
+                try {
+                    if (sheet.timestamp) {
+                        formattedDate = formatDateTime(sheet.timestamp);
+                    }
+                } catch (error) {
+                    console.warn('Invalid timestamp format:', sheet.timestamp);
+                }
 
-    // Fetch pending PO data from Supabase
-    const fetchPendingPOs = async () => {
-        if (!supabaseEnabled) return;
+                // planned5 is set only after Management Approval (actual4); until then fall back
+                // to when the previous stage was completed
+                const rawPlanned = sheet.planned5 || sheet.actual3 || sheet.planned4 || sheet.planned3;
+                try {
+                    if (rawPlanned) {
+                        formattedPlannedDate = formatDate(rawPlanned);
+                    }
+                } catch (error) {
+                    console.warn('Invalid planned date format:', rawPlanned);
+                }
 
-        try {
-            setDataLoading(true);
-
-            // First, get all internal codes from PO Master
-            const { data: poMasterData, error: poMasterError } = await supabase
-                .from('po_master')
-                .select('internal_code');
-
-            if (poMasterError) throw poMasterError;
-
-            const poMasterInternalCodes = new Set(
-                (poMasterData || [])
-                    .filter((record) => record.internal_code)
-                    .map((record) => record.internal_code?.toString().trim())
-                    .filter(Boolean)
-            );
-
-            console.log('PO Master Internal Codes:', Array.from(poMasterInternalCodes));
-
-            // Fetch indents where po_required = 'Yes'
-            let query = supabase
-                .from('indent')
-                .select('*')
-                .eq('po_requred', 'Yes'); // Note: column name has typo in DB
-
-            // Filter by firm name if not "all"
-            if (user?.firmNameMatch?.toLowerCase() !== 'all') {
-                query = query.eq('firm_name', user.firmNameMatch);
-            }
-
-            const { data: indentData, error: indentError } = await query;
-
-            if (indentError) throw indentError;
-
-            // Filter out indents that already exist in PO Master
-            const filteredData = (indentData || []).filter((sheet) => {
-                const indentNumber = sheet.indent_number?.toString().trim();
-                const existsInPoMaster = indentNumber && poMasterInternalCodes.has(indentNumber);
-
-                return !existsInPoMaster;
-            });
-
-            // Map to table data format
-            const mappedData = filteredData
-                .map((sheet) => {
-                    let formattedDate = '';
-                    let formattedPlannedDate = '';
-
+                const rawExpected = sheet.expected_req_date || sheet.delivery_date || null;
+                let formattedExpectedDate = '';
+                if (rawExpected) {
                     try {
-                        if (sheet.timestamp) {
-                            formattedDate = formatDateTime(sheet.timestamp);
-                        }
+                        formattedExpectedDate = formatDate(new Date(rawExpected));
                     } catch (error) {
-                        console.warn('Invalid timestamp format:', sheet.timestamp);
+                        console.warn('Invalid expected date format:', rawExpected);
                     }
+                }
 
-                    // planned5 is set only after Management Approval (actual4); until then fall back
-                    // to when the previous stage was completed
-                    const rawPlanned = sheet.planned5 || sheet.actual3 || sheet.planned4 || sheet.planned3;
-                    try {
-                        if (rawPlanned) {
-                            formattedPlannedDate = formatDate(rawPlanned);
-                        }
-                    } catch (error) {
-                        console.warn('Invalid planned date format:', rawPlanned);
-                    }
-
-                    let rawExpected = sheet.expected_req_date || sheet.delivery_date || null;
-                    let formattedExpectedDate = '';
-                    if (rawExpected) {
-                        try {
-                            formattedExpectedDate = formatDate(new Date(rawExpected));
-                        } catch (error) {
-                            console.warn('Invalid expected date format:', rawExpected);
-                        }
-                    }
-
-                    return {
-                        date: formattedDate,
-                        plannedDate: formattedPlannedDate,
-                        indentNo: sheet.indent_number?.toString() || '',
-                        firmNameMatch: sheet.firm_name_match || '',
-                        product: sheet.product_name || '',
-                        quantity: Number(sheet.pending_po_qty) || Number(sheet.quantity) || 0,
-                        rate: Number(sheet.approved_rate) || Number(sheet.rate1) || 0,
-                        uom: sheet.uom || '',
-                        vendorName: sheet.approved_vendor_name || sheet.vendor_name1 || '',
-                        paymentTerm: sheet.approved_payment_term || sheet.payment_term1 || '',
-                        specifications: sheet.specifications || '',
-                        poRequired: sheet.po_requred?.toString() || '',
-                        poRequiredStatus: 'Yes' as const,
-                        expectedReqDateRaw: rawExpected,
-                        expectedReqDate: formattedExpectedDate,
-                        rawTimestamp: sheet.timestamp ? new Date(sheet.timestamp).getTime() : 0,
-                    };
-                })
-                .sort((a, b) => b.rawTimestamp - a.rawTimestamp);
-
-            console.log('Final Approved Table Data:', mappedData);
-            setApprovedTableData(mappedData);
-        } catch (err) {
-            console.error('Error fetching pending POs:', err);
-            toast.error('Failed to fetch pending POs');
-        } finally {
-            setDataLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        fetchPendingPOs();
-    }, [user?.firmNameMatch]);
+                return {
+                    date: formattedDate,
+                    plannedDate: formattedPlannedDate,
+                    indentNo: sheet.indent_number?.toString() || '',
+                    firmNameMatch: sheet.firm_name_match || '',
+                    product: sheet.product_name || '',
+                    quantity: Number(sheet.pending_po_qty) || Number(sheet.quantity) || 0,
+                    rate: Number(sheet.approved_rate) || Number(sheet.rate1) || 0,
+                    uom: sheet.uom || '',
+                    vendorName: sheet.approved_vendor_name || sheet.vendor_name1 || '',
+                    paymentTerm: sheet.approved_payment_term || sheet.payment_term1 || '',
+                    specifications: sheet.specifications || '',
+                    poRequired: sheet.po_requred?.toString() || '',
+                    poRequiredStatus: 'Yes' as const,
+                    expectedReqDateRaw: rawExpected,
+                    expectedReqDate: formattedExpectedDate,
+                    rawTimestamp: sheet.timestamp ? new Date(sheet.timestamp).getTime() : 0,
+                };
+            })
+            .sort((a, b) => b.rawTimestamp - a.rawTimestamp);
+    }, [pendingPoRows]);
 
     // Creating approved PO table columns (same as history but only for "Yes" entries)
     const approvedColumns: ColumnDef<ApprovedPOData>[] = [
@@ -258,7 +193,7 @@ export default function ApprovedPOs() {
                 data={approvedTableData}
                 columns={approvedColumns}
                 searchFields={['product', 'vendorName', 'paymentTerm', 'specifications', 'firmNameMatch']}
-                dataLoading={dataLoading}
+                dataLoading={pendingPoLoading}
                 className="h-[80dvh]"
             />
         </div>

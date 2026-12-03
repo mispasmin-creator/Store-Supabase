@@ -26,6 +26,7 @@ export default ({ items }: SidebarProps) => {
     // ✅ GET ALL SHEETS FROM CONTEXT
     const {
         indentSheet,
+        pendingPoRows,
         storeInSheet,
         issueSheet,
         fullkittingSheet,
@@ -121,7 +122,7 @@ export default ({ items }: SidebarProps) => {
                                             sheetData = poMasterSheet || [];
                                             break;
                                         case 'pending-poss':
-                                            sheetData = indentSheet || [];
+                                            sheetData = pendingPoRows;
                                             break;
                                         case 'get-lift':
                                             // store-in rows are needed to subtract already-lifted qty, like the Lifting page does

@@ -1,5 +1,47 @@
 import { supabase } from '@/lib/supabase';
 
+async function fetchPendingPoPages<Row>(
+    fetchPage: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: unknown }>
+): Promise<Row[]> {
+    const pageSize = 1000;
+    const rows: Row[] = [];
+
+    for (let from = 0; ; from += pageSize) {
+        const { data, error } = await fetchPage(from, from + pageSize - 1);
+        if (error) throw error;
+        if (!data) return rows;
+        rows.push(...data);
+        if (data.length < pageSize) return rows;
+    }
+}
+
+export async function fetchPendingPoRows(firmName: string) {
+    let indents = supabase
+        .from('indent')
+        .select('*')
+        .eq('po_requred', 'Yes');
+
+    if (firmName.toLowerCase() !== 'all') {
+        indents = indents.eq('firm_name', firmName);
+    }
+
+    const [indentRows, poRows] = await Promise.all([
+        fetchPendingPoPages((from, to) => indents.order('id').range(from, to)),
+        fetchPendingPoPages((from, to) => supabase
+            .from('po_master')
+            .select('internal_code')
+            .order('id')
+            .range(from, to)),
+    ]);
+
+    const orderedIndents = new Set(poRows.map(row => row.internal_code?.toString().trim()).filter(Boolean));
+
+    return indentRows.filter(row => {
+        const indentNumber = row.indent_number?.toString().trim();
+        return !indentNumber || !orderedIndents.has(indentNumber);
+    });
+}
+
 /**
  * Fetch all indent data from Supabase
  * Used for populating PO creation form with indent details

@@ -8,7 +8,8 @@ import {
     type StoreInRecord
 } from '@/services/storeInService';
 import {
-    fetchPoMaster
+    fetchPoMaster,
+    fetchPendingPoRows,
 } from '@/services/poService';
 import {
     fetchTallyEntryRecords,
@@ -52,6 +53,11 @@ import type { PaymentsSheet } from '@/types/sheets';
 import { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/context/AuthContext';
+import { useLocation } from 'react-router-dom';
+
+type PendingPoRows = Awaited<ReturnType<typeof fetchPendingPoRows>>;
+const emptyPendingPoRows: PendingPoRows = [];
 
 interface SheetsState {
     updateReceivedSheet: () => void;
@@ -65,6 +71,8 @@ interface SheetsState {
     sheets: StoreInSheet[];
 
 
+    pendingPoRows: PendingPoRows;
+    pendingPoLoading: boolean;
     indentSheet: IndentSheet[];
     storeInSheet: StoreInSheet[];
     poMasterSheet: PoMasterSheet[];
@@ -104,6 +112,40 @@ interface SheetsState {
 const SheetsContext = createContext<SheetsState | null>(null);
 
 export const SheetsProvider = ({ children }: { children: React.ReactNode }) => {
+    const { user } = useAuth();
+    const { pathname } = useLocation();
+    const pendingPoFirm = user?.pendingPo === true || String(user?.pendingPo) === 'true'
+        ? user.firmNameMatch
+        : undefined;
+    const onPendingPoPage = pathname === '/pending-poss';
+    const [pendingPoRefresh, setPendingPoRefresh] = useState(0);
+    const [pendingPoData, setPendingPoData] = useState<{ firm: string; rows: PendingPoRows }>();
+    const [pendingPoLoading, setPendingPoLoading] = useState(false);
+
+    useEffect(() => {
+        if (pendingPoFirm === undefined) return;
+
+        let cancelled = false;
+        setPendingPoLoading(true);
+        fetchPendingPoRows(pendingPoFirm)
+            .then(rows => {
+                if (!cancelled) setPendingPoData({ firm: pendingPoFirm, rows });
+            })
+            .catch(error => {
+                if (cancelled) return;
+                console.error('Error fetching pending POs:', error);
+                if (onPendingPoPage) toast.error('Failed to fetch pending POs');
+            })
+            .finally(() => {
+                if (!cancelled) setPendingPoLoading(false);
+            });
+
+        return () => { cancelled = true; };
+    }, [pendingPoFirm, onPendingPoPage, pendingPoRefresh]);
+
+    const pendingPoRows = pendingPoData && pendingPoData.firm === pendingPoFirm
+        ? pendingPoData.rows
+        : emptyPendingPoRows;
     const [indentSheet, setIndentSheet] = useState<IndentSheet[]>([]);
     const [storeSheet, setStoreInSheet] = useState<StoreInSheet[]>([]);
     const [receivedSheet, setReceivedSheet] = useState<ReceivedSheet[]>([]);
@@ -397,6 +439,7 @@ export const SheetsProvider = ({ children }: { children: React.ReactNode }) => {
 
     function updateAll() {
         setAllLoading(true);
+        setPendingPoRefresh(refresh => refresh + 1);
         updateMasterSheet();
         // Fetch store_in once per cycle; use the same response for both views.
         void refreshStoreInData(true);
@@ -523,6 +566,8 @@ export const SheetsProvider = ({ children }: { children: React.ReactNode }) => {
     return (
         <SheetsContext.Provider
             value={{
+                pendingPoRows,
+                pendingPoLoading,
                 updateIndentSheet,
                 updatePoMasterSheet,
                 updateReceivedSheet,

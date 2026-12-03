@@ -270,18 +270,7 @@ const routes: RouteAttributes[] = [
         name: 'Pending PO to be Created',
         icon: <Clock size={20} />,
         element: <PendingPo />,
-        notifications: (sheets: any[], user: any) => {
-            // Count only items that are likely NOT in PO Master yet
-            return sheets.filter((sheet: any) =>
-                (!user || (user.firmNameMatch || '').toLowerCase() === "all" || (sheet.firmNameMatch || sheet.firm_name_match) === user.firmNameMatch) &&
-                sheet.poRequred &&
-                sheet.poRequred.toString().trim() === 'Yes' &&
-                sheet.pendingPoQty &&
-                sheet.pendingPoQty > 0 &&
-                sheet.approvedVendorName &&
-                sheet.approvedVendorName.toString().trim() !== ''
-            ).length;
-        },
+        notifications: (rows: any[]) => rows.length,
     },
 
     {
