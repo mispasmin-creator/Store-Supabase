@@ -131,11 +131,7 @@ const routes: RouteAttributes[] = [
         icon: <ClipboardCheck size={20} />,
         element: <IssueData />,
         notifications: (issueSheet: any[]) =>
-            issueSheet.filter((sheet: any) =>
-                sheet.planned1 &&
-                sheet.planned1.toString().trim() !== '' &&
-                (!sheet.actual1 || sheet.actual1.toString().trim() === '')
-            ).length,
+            issueSheet.filter(sheet => sheet.planned1 && !sheet.actual1).length,
     },
 
 
@@ -530,52 +526,33 @@ const routes: RouteAttributes[] = [
         name: 'Make Payment',
         icon: <CreditCard size={20} />,
         element: <MakePayment />,
-        notifications: (sheets: any[], user: any) => {
-            const paymentsData = Array.isArray(sheets[0]) ? sheets[0] : sheets;
-            const storeInSheet = Array.isArray(sheets[1]) ? sheets[1] : [];
+        notifications: ([payments, storeRows]: any[]) => {
+            if (!Array.isArray(payments) || !Array.isArray(storeRows)) return 0;
 
-            if (paymentsData.length === 0) return 0;
+            // Keep the same bill lookup and grouping as the Pending Payments tab.
+            const billByIndent = new Map<string, string>();
+            for (const row of storeRows) {
+                const indent = row.indentNo || row.indentNumber;
+                if (indent) billByIndent.set(indent, row.billNo || '');
+            }
 
-            const pendingItems = paymentsData.filter((payment: any) => {
-                const firmMatch = !user || user.firmNameMatch.toLowerCase() === "all" ||
-                    (payment.firmNameMatch || payment.firm_name) === user.firmNameMatch;
-                if (!firmMatch) return false;
-
-                // Check payment terms: Only count if Partly Advance or Partly PI
-                const terms = String(payment?.paymentTerms || payment?.payment_terms || '').toLowerCase();
-                const isPartlyTerms = terms.includes('partly') && (terms.includes('advance') || terms.includes('pi'));
-                if (!isPartlyTerms) return false;
-
-                // Check linked Store In for HOD status: Only count if Approved
-                const linkedStoreIn = storeInSheet.find((s: any) =>
-                    (s.indentNo || s.indentNumber) === (payment.internalCode || payment.internal_code)
-                );
-                if (linkedStoreIn && (linkedStoreIn.hodStatus || linkedStoreIn.hod_status) !== 'Approved') {
-                    return false;
-                }
-
-                const planned = String(payment?.planned || '').trim();
-                const actual = String(payment?.actual || '').trim();
-                const status1 = String(payment?.status1 || '').toLowerCase();
-
-                const hasPlanned = planned !== '';
-                const noActual = actual === '';
-                const isNotHodPending = status1 !== 'hod_approval_pending';
-
-                return hasPlanned && noActual && isNotHodPending;
-            });
-
-            // Filter to keep ONLY the latest record per Indent and Product
             const seen = new Set<string>();
-            let count = 0;
-            pendingItems.forEach((item: any) => {
-                const key = `${item.internal_code || item.internalCode || ''}-${item.product || ''}`;
-                if (!seen.has(key)) {
-                    seen.add(key);
-                    count++;
-                }
-            });
-            return count;
+            const bills = new Set<string>();
+            for (const payment of payments) {
+                const planned = String(payment.planned || '').trim();
+                const status = String(payment.status || '').toLowerCase();
+                if (!planned || status === 'completed') continue;
+
+                const indent = payment.internalCode;
+                const key = `${indent}-${payment.product}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+
+                const bill = billByIndent.get(indent) || 'NoBill';
+                bills.add(`${payment.partyName || 'NoVendor'}-${bill}`);
+            }
+
+            return bills.size;
         },
     },
 
@@ -648,13 +625,29 @@ const routes: RouteAttributes[] = [
         name: 'Audit Data',
         icon: <BarChart size={20} />,
         element: <AuditData />,
-        notifications: (sheets: any[], user: any) =>
-            sheets.filter((sheet: any) =>
-                (!user || (user.firmNameMatch || '').toLowerCase() === "all" || (sheet.firmNameMatch || sheet.firm_name_match) === user.firmNameMatch) &&
-                sheet.planned1 &&
-                sheet.planned1.toString().trim() !== '' &&
-                (!sheet.actual1 || sheet.actual1.toString().trim() === '')
-            ).length,
+        notifications: (sheets: any[], user: any) => {
+            const userFirm = (user?.firmNameMatch || '').trim().toLowerCase();
+            const hasDate = (value: unknown) => value != null && String(value).trim() !== '';
+            const pendingGroups = new Set<string>();
+
+            // Count the PO and stage groups shown in All Pending.
+            for (const row of sheets) {
+                const firm = (row.firmNameMatch || '').trim().toLowerCase();
+                if (userFirm !== 'all' && firm !== userFirm) continue;
+
+                const auditDone = String(row.status1 || '').toLowerCase() === 'done';
+                let stage: string;
+                if (hasDate(row.planned1) && !hasDate(row.actual1)) stage = 'AUDIT';
+                else if (!auditDone && hasDate(row.planned2) && !hasDate(row.actual2)) stage = 'RECTIFY';
+                else if (!auditDone && hasDate(row.planned3) && !hasDate(row.actual3)) stage = 'REAUDIT';
+                else if (hasDate(row.planned4) && !hasDate(row.actual4)) stage = 'TALLY_ENTRY';
+                else continue;
+
+                pendingGroups.add(`${row.poNumber || 'NO-PO'}-${stage}`);
+            }
+
+            return pendingGroups.size;
+        },
     },
 
     // {
